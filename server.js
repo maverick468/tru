@@ -1,49 +1,42 @@
 const path = require('path');
 const express = require('express');
-const http = require('http');
-const { Server } = require('socket.io');
+const { AccessToken } = require('livekit-server-sdk');
 
 const app = express();
-const server = http.createServer(app);
-const io = new Server(server);
+const publicDir = path.join(__dirname, 'public');
 
-const publicDir = path.join(__dirname, 'SE');
+const LIVEKIT_URL = process.env.LIVEKIT_URL || 'wss://tru-svtaahe3.livekit.cloud';
+const LIVEKIT_API_KEY = process.env.LIVEKIT_API_KEY || 'APIx7bwnogfkCW9';
+const LIVEKIT_API_SECRET = process.env.LIVEKIT_API_SECRET || 'LdKqC0NXoE0R49WDvGwXvDevacntCdDbWhPXwpnzC1N';
 
-// Silence Chrome DevTools well-known probe noise
-app.get('/.well-known/appspecific/com.chrome.devtools.json', (req, res) => {
-  res.status(204).end();
-});
-
-// Serve static frontend files from code-call/public
 app.use(express.static(publicDir));
 
-// Explicit fallback to public/index.html for root requests
+// Generate a room token for anyone entering a roomCode
+app.get('/token', async (req, res) => {
+  const roomCode = (req.query.room || '').trim().toLowerCase();
+  if (!roomCode) return res.status(400).json({ error: 'Room code required' });
+
+  const participantName = 'user-' + Math.random().toString(36).substring(2, 7);
+  const at = new AccessToken(LIVEKIT_API_KEY, LIVEKIT_API_SECRET, {
+    identity: participantName,
+  });
+
+  at.addGrant({
+    roomJoin: true,
+    room: roomCode,
+    canPublish: true,
+    canSubscribe: true,
+  });
+
+  const token = await at.toJwt();
+  res.json({ token, url: LIVEKIT_URL });
+});
+
 app.get('/', (req, res) => {
   res.sendFile(path.join(publicDir, 'index.html'));
 });
 
-io.on('connection', (socket) => {
-  socket.on('join-room', (roomCode) => {
-    const room = io.sockets.adapter.rooms.get(roomCode);
-    const numClients = room ? room.size : 0;
-
-    if (numClients >= 2) {
-      socket.emit('room-full');
-      return;
-    }
-
-    socket.join(roomCode);
-    if (numClients === 1) {
-      socket.to(roomCode).emit('peer-joined');
-    }
-  });
-
-  socket.on('signal', ({ roomCode, data }) => {
-    socket.to(roomCode).emit('signal', data);
-  });
-});
-
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => {
+app.listen(PORT, () => {
   console.log(`Server running on http://localhost:${PORT}`);
 });
